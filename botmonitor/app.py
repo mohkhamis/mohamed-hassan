@@ -1,43 +1,36 @@
-"""السيرفر: لوحة تحكم على / وبيانات JSON على /api/bots."""
+"""السيرفر: لوحة تحكم على /، وبيانات JSON على /api/bots، وفحص صحة على /api/health."""
 from __future__ import annotations
 
+import logging
 import secrets
-import time
-from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
-from .config import AppConfig, BotConfig, load_config
-from .metrics import compute_metrics
-from .sources import load_trades
-from .status import check_status
+from .config import AppConfig, load_config
+from .monitor import Monitor
 
 STATIC = Path(__file__).parent / "static"
 
 
-def collect_bot(bot: BotConfig, tz: str) -> dict:
-    result = {"name": bot.name, "currency": bot.currency, "status": check_status(bot.status)}
-    if bot.profit:
-        try:
-            result["metrics"] = compute_metrics(load_trades(bot.profit), tz)
-            result["error"] = None
-        except Exception as e:  # noqa: BLE001 - نعرض الخطأ في اللوحة بدل ما السيرفر يقع
-            result["metrics"] = None
-            result["error"] = f"مقدرتش أقرا الأرباح: {e}"
-    else:
-        result["metrics"] = None
-        result["error"] = "مفيش مصدر أرباح متحدد للبوت ده"
-    return result
-
-
-def create_app(config: AppConfig | None = None) -> FastAPI:
+def create_app(config: AppConfig | None = None, monitor: Monitor | None = None,
+               background: bool = True) -> FastAPI:
     cfg = config or load_config()
-    app = FastAPI(title="مراقب البوتات", docs_url=None, redoc_url=None)
+    mon = monitor or Monitor(cfg)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        if background:
+            mon.start()
+        yield
+        mon.stop()
+
+    app = FastAPI(title="مراقب البوتات", docs_url=None, redoc_url=None, lifespan=lifespan)
+    app.state.monitor = mon
     security = HTTPBasic(auto_error=False)
-    cache: dict = {"at": 0.0, "data": None}
 
     def require_auth(creds: HTTPBasicCredentials | None = Depends(security)) -> None:
         if not cfg.password:
@@ -57,18 +50,14 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
 
     @app.get("/api/bots", dependencies=[Depends(require_auth)])
     def bots() -> dict:
-        if cache["data"] is None or time.time() - cache["at"] > cfg.cache_seconds:
-            with ThreadPoolExecutor(max_workers=8) as pool:
-                items = list(pool.map(lambda b: collect_bot(b, cfg.timezone), cfg.bots))
-            items.sort(key=lambda b: (b["metrics"] or {}).get("total_profit", float("-inf")), reverse=True)
-            cache["data"] = {
-                "bots": items,
-                "timezone": cfg.timezone,
-                "refresh_seconds": cfg.refresh_seconds,
-                "generated_at": time.time(),
-            }
-            cache["at"] = time.time()
-        return cache["data"]
+        return mon.get_latest()
+
+    @app.get("/api/health")
+    def health() -> dict:
+        # من غير باسورد ومن غير أي تفاصيل، علشان خدمات المراقبة الخارجية تقدر تفحصه
+        data = mon.get_latest()
+        running = sum(1 for b in data["bots"] if b["status"]["running"])
+        return {"ok": True, "bots_running": running, "bots_total": len(data["bots"])}
 
     return app
 
@@ -82,11 +71,23 @@ def main() -> None:
     parser.add_argument("--config", default=None, help="مسار ملف الإعدادات (افتراضي config.yaml)")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8800)
+    parser.add_argument("--test-alert", action="store_true", help="ابعت رسالة تجربة على Telegram واخرج")
     args = parser.parse_args()
 
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     cfg = load_config(args.config)
+
+    if args.test_alert:
+        from .alerts import make_notifier
+
+        ok = make_notifier(cfg.telegram_token, cfg.telegram_chat_id).send("👋 تجربة: تنبيهات مراقب البوتات شغالة.")
+        print("اتبعتت ✅" if ok else "مبعتتش ❌ اتأكد من bot_token و chat_id")
+        raise SystemExit(0 if ok else 1)
+
     if not cfg.password and args.host not in ("127.0.0.1", "localhost"):
         print("تحذير: مفيش باسورد! أي حد يعرف عنوان السيرفر يقدر يشوف اللوحة. حط auth.password في الإعدادات.")
+    if not (cfg.telegram_token and cfg.telegram_chat_id):
+        print("تحذير: Telegram مش متظبط، فمش هتوصلك تنبيهات لو بوت وقف.")
     uvicorn.run(create_app(cfg), host=args.host, port=args.port)
 
 

@@ -43,6 +43,17 @@
   .chart { margin-top: 12px; width: 100%; height: 60px; display: block; }
   .meta { margin-top: 10px; color: var(--muted); font-size: .8rem; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
   .error { margin-top: 10px; background: var(--red-bg); color: var(--red); border-radius: 8px; padding: 8px 10px; font-size: .85rem; }
+  .positions { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
+  .positions h3 { font-size: .85rem; margin: 0 0 6px; color: var(--muted); font-weight: 600; display: flex; justify-content: space-between; gap: 8px; }
+  .pos-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 2px 8px; font-size: .85rem; padding: 5px 0; }
+  .pos-row + .pos-row { border-top: 1px dashed var(--border); }
+  .pos-row .sym { font-weight: 600; }
+  .pos-row .det { color: var(--muted); direction: ltr; font-variant-numeric: tabular-nums; }
+  .tag { font-size: .72rem; padding: 1px 7px; border-radius: 999px; margin-inline-start: 6px; font-weight: 400; }
+  .tag.ok { background: var(--green-bg); color: var(--green); }
+  .tag.bad { background: var(--red-bg); color: var(--red); }
+  .tag.unk { background: var(--border); color: var(--muted); }
+  .banner { background: var(--red-bg); color: var(--red); border-radius: 10px; padding: 10px 14px; margin-top: 14px; font-size: .9rem; }
   .empty { text-align: center; color: var(--muted); padding: 60px 0; }
 </style>
 </head>
@@ -52,6 +63,7 @@
     <h1>🤖 مراقب البوتات</h1>
     <span class="updated" id="updated">جاري التحميل…</span>
   </header>
+  <div class="banner" id="banner" hidden>⚠️ تنبيهات Telegram مش متظبطة، فمش هيوصلك إشعار لو بوت وقف. شوف قسم alerts في config.yaml.</div>
   <section class="summary" id="summary"></section>
   <section class="grid" id="bots"></section>
 </main>
@@ -90,7 +102,26 @@ function chart(daily) {
   return `<svg class="chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="الربح اليومي آخر 30 يوم">${bars}</svg>`;
 }
 
+function positionsBlock(b) {
+  const ps = b.positions;
+  if (ps == null) return b.positions_error ? `<div class="error">${esc(b.positions_error)}</div>` : "";
+  const saved = b.positions_saved_at ? new Date(b.positions_saved_at * 1000).toLocaleTimeString("ar-EG") : "";
+  const head = `<h3><span>الصفقات المفتوحة (${ps.length})</span><span>${b.positions_stale ? "⚠️ آخر نسخة محفوظة " : "محفوظة "}${saved}</span></h3>`;
+  if (!ps.length) return `<div class="positions">${head}<div class="sub">مفيش صفقات مفتوحة</div></div>`;
+  const rows = ps.map(p => {
+    const tag = p.protected === true ? `<span class="tag ok" title="فيه أمر ستوب لوس على المنصة نفسها">🛡 محمية</span>`
+              : p.protected === false ? `<span class="tag bad" title="مفيش ستوب لوس على المنصة: لو السيرفر وقع مش محمية">⚠️ مش محمية</span>`
+              : `<span class="tag unk">ستوب غير معروف</span>`;
+    const det = [p.amount != null ? "× " + p.amount : "", p.entry_price != null ? "@ " + p.entry_price : "",
+                 p.stop_loss != null ? "SL " + p.stop_loss : ""].filter(Boolean).join("  ");
+    const pnl = p.unrealized_profit != null ? ` <span class="${cls(p.unrealized_profit)}">${fmt(p.unrealized_profit)}</span>` : "";
+    return `<div class="pos-row"><span class="sym">${esc(p.symbol)}${tag}</span><span class="det">${esc(det)}${pnl}</span></div>`;
+  }).join("");
+  return `<div class="positions">${head}${rows}</div>`;
+}
+
 function render(data) {
+  document.getElementById("banner").hidden = data.alerts_enabled !== false;
   const bots = data.bots;
   const running = bots.filter(b => b.status.running).length;
   const byCur = {};
@@ -125,6 +156,7 @@ function render(data) {
         </div>
         ${chart(m.daily)}` : ""}
       ${b.error ? `<div class="error">${esc(b.error)}</div>` : ""}
+      ${positionsBlock(b)}
       <div class="meta"><span>${esc(uptime(s.uptime_seconds) || s.detail)}</span><span>${m ? ago(m.last_trade) : ""}</span></div>
     </article>`;
   }).join("") : `<div class="empty">مفيش بوتات في الإعدادات. ضيف بوتاتك في config.yaml</div>`;

@@ -11,7 +11,19 @@ auth:
   password: "غيّر-الباسورد-ده"
 
 refresh_seconds: 30   # اللوحة بتحدّث نفسها كل كام ثانية
-cache_seconds: 15     # السيرفر بيعيد قراية البيانات كل كام ثانية
+check_interval: 60    # البرنامج بيفحص البوتات كل كام ثانية (حتى لو اللوحة مقفولة)
+state_dir: state      # هنا بتتحفظ آخر صورة للصفقات المفتوحة وحالة المراقبة
+
+# التنبيهات على Telegram (شوف README علشان تعرف تجيب bot_token و chat_id)
+alerts:
+  telegram:
+    bot_token: "123456:ABC-DEF..."
+    chat_id: "123456789"
+  down_after_checks: 2        # كام فحص ورا بعض البوت يكون واقف قبل ما ننبه (علشان منزعجكش من غير لازمة)
+  max_restarts_per_hour: 3    # أقصى عدد محاولات إعادة تشغيل في الساعة
+
+# نبضة لخدمة خارجية (زي healthchecks.io) علشان لو السيرفر كله وقع، الخدمة دي تبعتلك
+# heartbeat_url: https://hc-ping.com/your-uuid
 
 bots:
   # 1) بوت Freqtrade شغال كخدمة systemd، والأرباح من الـ REST API بتاعه
@@ -20,6 +32,7 @@ bots:
     status:
       type: systemd
       service: freqtrade-btc
+    restart: true             # لو وقف، يشغّله تاني لوحده (systemctl restart)
     profit:
       type: freqtrade_api
       url: http://127.0.0.1:8080
@@ -32,6 +45,7 @@ bots:
     status:
       type: docker
       container: freqtrade-eth
+    restart: true             # docker restart
     profit:
       type: freqtrade_db
       path: /home/ubuntu/ft-eth/user_data/tradesv3.sqlite
@@ -47,6 +61,10 @@ bots:
       path: /home/ubuntu/grid-bot/trades.csv
       time_column: closed_at     # اسم عمود وقت قفل الصفقة
       profit_column: pnl         # اسم عمود الربح/الخسارة
+    # الصفقات المفتوحة: ملف JSON البوت بيحدّثه (شوف README)
+    positions:
+      type: json
+      path: /home/ubuntu/grid-bot/open_positions.json
 
   # 4) بوت شغال كعملية عادية (python bot.py) وبيكتب صفقاته في JSON
   - name: Scalper
@@ -54,6 +72,8 @@ bots:
     status:
       type: process
       match: "scalper/bot.py"    # أي جزء من أمر التشغيل
+    restart: true
+    restart_command: "/home/ubuntu/scalper/venv/bin/python /home/ubuntu/scalper/bot.py"
     profit:
       type: json
       path: /home/ubuntu/scalper/trades.json

@@ -158,8 +158,9 @@ def _app(tmp_path, fake_bot="pytest", password=None):
             BotConfig("Broken", {}, {"type": "csv", "path": str(tmp_path / "missing.csv")}),
         ],
         password=password,
+        state_dir=str(tmp_path / "state"),
     )
-    return TestClient(create_app(cfg))
+    return TestClient(create_app(cfg, background=False))
 
 
 def test_api_sorts_by_profit_and_reports_errors(tmp_path, fake_bot):
@@ -178,6 +179,9 @@ def test_dashboard_requires_password(tmp_path):
     assert client.get("/api/bots", auth=("admin", "wrong")).status_code == 401
     ok = client.get("/", auth=("admin", "s3cret"))
     assert ok.status_code == 200 and "مراقب البوتات" in ok.text
+    # فحص الصحة مفتوح من غير باسورد علشان خدمات المراقبة الخارجية، ومن غير تفاصيل
+    health = client.get("/api/health").json()
+    assert health == {"ok": True, "bots_running": 0, "bots_total": 3}
 
 
 def test_example_config_loads():

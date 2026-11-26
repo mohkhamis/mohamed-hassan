@@ -15,6 +15,11 @@ class BotConfig:
     status: dict[str, Any] = field(default_factory=dict)
     profit: dict[str, Any] = field(default_factory=dict)
     currency: str = "USDT"
+    # مصدر الصفقات المفتوحة. لو مش متحدد وبوت Freqtrade، بنستخدم نفس مصدر الأرباح
+    positions: dict[str, Any] = field(default_factory=dict)
+    # يحاول يشغّل البوت تاني لوحده لو وقف
+    restart: bool = False
+    restart_command: str | None = None
 
 
 @dataclass
@@ -24,7 +29,13 @@ class AppConfig:
     username: str = "admin"
     password: str | None = None
     refresh_seconds: int = 30
-    cache_seconds: int = 15
+    check_interval: int = 60
+    state_dir: str = "state"
+    telegram_token: str | None = None
+    telegram_chat_id: str | None = None
+    down_after_checks: int = 2
+    max_restarts_per_hour: int = 3
+    heartbeat_url: str | None = None
 
 
 def load_config(path: str | os.PathLike | None = None) -> AppConfig:
@@ -45,6 +56,9 @@ def load_config(path: str | os.PathLike | None = None) -> AppConfig:
                 status=b.get("status") or {},
                 profit=b.get("profit") or {},
                 currency=str(b.get("currency", "USDT")),
+                positions=b.get("positions") or {},
+                restart=bool(b.get("restart", False)),
+                restart_command=b.get("restart_command"),
             )
         )
     names = [b.name for b in bots]
@@ -52,11 +66,19 @@ def load_config(path: str | os.PathLike | None = None) -> AppConfig:
         raise ValueError("فيه أكتر من بوت بنفس الاسم في الإعدادات")
 
     auth = raw.get("auth") or {}
+    alerts = raw.get("alerts") or {}
+    telegram = alerts.get("telegram") or {}
     return AppConfig(
         bots=bots,
         timezone=str(raw.get("timezone", "UTC")),
         username=os.environ.get("BOTMONITOR_USER", auth.get("username", "admin")),
         password=os.environ.get("BOTMONITOR_PASSWORD", auth.get("password")),
         refresh_seconds=int(raw.get("refresh_seconds", 30)),
-        cache_seconds=int(raw.get("cache_seconds", 15)),
+        check_interval=max(10, int(raw.get("check_interval", 60))),
+        state_dir=str(raw.get("state_dir", "state")),
+        telegram_token=os.environ.get("BOTMONITOR_TELEGRAM_TOKEN", telegram.get("bot_token")),
+        telegram_chat_id=str(telegram["chat_id"]) if telegram.get("chat_id") is not None else None,
+        down_after_checks=max(1, int(alerts.get("down_after_checks", 2))),
+        max_restarts_per_hour=int(alerts.get("max_restarts_per_hour", 3)),
+        heartbeat_url=raw.get("heartbeat_url"),
     )

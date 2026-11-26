@@ -1,0 +1,18 @@
+# خدمة systemd علشان مراقب البوتات يفضل شغال ويقوم لوحده بعد الريستارت.
+# عدّل المسارات واسم المستخدم، وبعدين:
+#   sudo cp deploy/botmonitor.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now botmonitor
+[Unit]
+Description=Bot Monitor dashboard
+After=network.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/mohamed-hassan
+ExecStart=/home/ubuntu/mohamed-hassan/.venv/bin/python -m botmonitor --config config.yaml --port 8800
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

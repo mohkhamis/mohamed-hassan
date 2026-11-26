@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>مراقب البوتات</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #ffffff; --text: #1d2330; --muted: #6b7280; --border: #e3e6eb;
+    --green: #15803d; --green-bg: #dcfce7; --red: #b91c1c; --red-bg: #fee2e2; --accent: #2563eb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115; --card: #181b22; --text: #e8eaee; --muted: #9aa1ad; --border: #2a2f3a;
+      --green: #4ade80; --green-bg: #12301d; --red: #f87171; --red-bg: #3a1616; --accent: #60a5fa;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font-family: "Segoe UI", Tahoma, "Noto Sans Arabic", sans-serif; }
+  main { max-width: 1200px; margin: 0 auto; padding: 20px 16px 40px; }
+  header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; }
+  h1 { font-size: 1.5rem; margin: 0; }
+  .updated { color: var(--muted); font-size: .85rem; }
+  .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 18px 0; }
+  .tile { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+  .tile .label { color: var(--muted); font-size: .85rem; }
+  .tile .value { font-size: 1.5rem; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; }
+  .bot { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+  .bot-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .bot-name { font-weight: 700; font-size: 1.1rem; display: flex; align-items: center; gap: 8px; }
+  .rank { color: var(--muted); font-weight: 400; font-size: .9rem; }
+  .pill { font-size: .8rem; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
+  .pill.on { background: var(--green-bg); color: var(--green); }
+  .pill.off { background: var(--red-bg); color: var(--red); }
+  .big { font-size: 1.9rem; font-weight: 800; margin: 12px 0 2px; font-variant-numeric: tabular-nums; direction: ltr; text-align: right; }
+  .sub { color: var(--muted); font-size: .85rem; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+  .stat .k { color: var(--muted); font-size: .78rem; }
+  .stat .v { font-weight: 600; font-variant-numeric: tabular-nums; direction: ltr; text-align: right; }
+  .pos { color: var(--green); } .neg { color: var(--red); }
+  .chart { margin-top: 12px; width: 100%; height: 60px; display: block; }
+  .meta { margin-top: 10px; color: var(--muted); font-size: .8rem; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .error { margin-top: 10px; background: var(--red-bg); color: var(--red); border-radius: 8px; padding: 8px 10px; font-size: .85rem; }
+  .empty { text-align: center; color: var(--muted); padding: 60px 0; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>🤖 مراقب البوتات</h1>
+    <span class="updated" id="updated">جاري التحميل…</span>
+  </header>
+  <section class="summary" id="summary"></section>
+  <section class="grid" id="bots"></section>
+</main>
+<script>
+const fmt = (n, cur) => n == null ? "—" :
+  (n > 0 ? "+" : "") + n.toLocaleString("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 }) + (cur ? " " + cur : "");
+const cls = n => n > 0 ? "pos" : n < 0 ? "neg" : "";
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function uptime(sec) {
+  if (sec == null) return "";
+  const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
+  return "شغال من " + (d ? d + " يوم " : "") + (h ? h + " ساعة " : "") + (!d ? m + " دقيقة" : "");
+}
+
+function ago(iso) {
+  if (!iso) return "مفيش صفقات";
+  const s = (Date.now() - new Date(iso)) / 1000;
+  if (s < 3600) return "آخر صفقة من " + Math.max(1, Math.round(s / 60)) + " دقيقة";
+  if (s < 86400) return "آخر صفقة من " + Math.round(s / 3600) + " ساعة";
+  return "آخر صفقة من " + Math.round(s / 86400) + " يوم";
+}
+
+function chart(daily) {
+  const w = 300, h = 60, mid = h / 2, n = daily.length, bw = w / n;
+  const max = Math.max(...daily.map(d => Math.abs(d.profit)), 1e-9);
+  let bars = `<line x1="0" y1="${mid}" x2="${w}" y2="${mid}" stroke="var(--border)"/>`;
+  daily.forEach((d, i) => {
+    const bh = Math.abs(d.profit) / max * (mid - 2);
+    if (!bh) return;
+    // الأيام من الأقدم للأحدث، والأحدث على الشمال زي اتجاه القراءة العربي
+    const x = w - (i + 1) * bw + 1;
+    const y = d.profit > 0 ? mid - bh : mid;
+    bars += `<rect x="${x}" y="${y}" width="${Math.max(bw - 2, 1)}" height="${bh}" rx="1" fill="${d.profit > 0 ? "var(--green)" : "var(--red)"}"><title>${d.date}: ${fmt(d.profit)}</title></rect>`;
+  });
+  return `<svg class="chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="الربح اليومي آخر 30 يوم">${bars}</svg>`;
+}
+
+function render(data) {
+  const bots = data.bots;
+  const running = bots.filter(b => b.status.running).length;
+  const byCur = {};
+  bots.forEach(b => { if (b.metrics) {
+    const c = byCur[b.currency] ||= { total: 0, today: 0 };
+    c.total += b.metrics.total_profit; c.today += b.metrics.today_profit;
+  }});
+  const best = bots.find(b => b.metrics && b.metrics.total_profit > 0);
+
+  let tiles = `<div class="tile"><div class="label">البوتات الشغالة</div><div class="value ${running < bots.length ? "neg" : "pos"}">${running} من ${bots.length}</div></div>`;
+  for (const [cur, v] of Object.entries(byCur)) {
+    tiles += `<div class="tile"><div class="label">إجمالي الربح (${esc(cur)})</div><div class="value ${cls(v.total)}" dir="ltr">${fmt(v.total)}</div></div>`;
+    tiles += `<div class="tile"><div class="label">ربح النهارده (${esc(cur)})</div><div class="value ${cls(v.today)}" dir="ltr">${fmt(v.today)}</div></div>`;
+  }
+  tiles += `<div class="tile"><div class="label">أكتر بوت بيكسب</div><div class="value">${best ? esc(best.name) : "—"}</div></div>`;
+  document.getElementById("summary").innerHTML = tiles;
+
+  document.getElementById("bots").innerHTML = bots.length ? bots.map((b, i) => {
+    const m = b.metrics, s = b.status;
+    return `<article class="bot">
+      <div class="bot-head">
+        <div class="bot-name"><span class="rank">#${i + 1}</span>${esc(b.name)}</div>
+        <span class="pill ${s.running ? "on" : "off"}" title="${esc(s.detail)}">${s.running ? "● شغال" : "● واقف"}</span>
+      </div>
+      ${m ? `
+        <div class="big ${cls(m.total_profit)}">${fmt(m.total_profit, b.currency)}</div>
+        <div class="sub">إجمالي الربح · ${m.trade_count} صفقة${m.win_rate != null ? " · " + m.win_rate + "% كسبانة" : ""}</div>
+        <div class="stats">
+          <div class="stat"><div class="k">النهارده</div><div class="v ${cls(m.today_profit)}">${fmt(m.today_profit)}</div></div>
+          <div class="stat"><div class="k">آخر 7 أيام</div><div class="v ${cls(m.week_profit)}">${fmt(m.week_profit)}</div></div>
+          <div class="stat"><div class="k">آخر 30 يوم</div><div class="v ${cls(m.month_profit)}">${fmt(m.month_profit)}</div></div>
+        </div>
+        ${chart(m.daily)}` : ""}
+      ${b.error ? `<div class="error">${esc(b.error)}</div>` : ""}
+      <div class="meta"><span>${esc(uptime(s.uptime_seconds) || s.detail)}</span><span>${m ? ago(m.last_trade) : ""}</span></div>
+    </article>`;
+  }).join("") : `<div class="empty">مفيش بوتات في الإعدادات. ضيف بوتاتك في config.yaml</div>`;
+
+  document.getElementById("updated").textContent =
+    "آخر تحديث: " + new Date(data.generated_at * 1000).toLocaleTimeString("ar-EG");
+}
+
+let refresh = 30;
+async function load() {
+  try {
+    const r = await fetch("api/bots", { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const data = await r.json();
+    refresh = data.refresh_seconds || refresh;
+    render(data);
+  } catch (e) {
+    document.getElementById("updated").textContent = "مقدرتش أوصل للسيرفر: " + e.message;
+  }
+  setTimeout(load, refresh * 1000);
+}
+load();
+</script>
+</body>
+</html>

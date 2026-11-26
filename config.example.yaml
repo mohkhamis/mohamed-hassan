@@ -1,0 +1,61 @@
+# انسخ الملف ده باسم config.yaml وعدّله على حسب البوتات اللي عندك.
+#   cp config.example.yaml config.yaml
+
+# المنطقة الزمنية اللي بيتحسب بيها "النهارده"
+timezone: Africa/Cairo
+
+# باسورد اللوحة (مهم جدًا لو السيرفر مفتوح على الإنترنت)
+# ممكن بدلها تستخدم متغيرات البيئة BOTMONITOR_USER و BOTMONITOR_PASSWORD
+auth:
+  username: admin
+  password: "غيّر-الباسورد-ده"
+
+refresh_seconds: 30   # اللوحة بتحدّث نفسها كل كام ثانية
+cache_seconds: 15     # السيرفر بيعيد قراية البيانات كل كام ثانية
+
+bots:
+  # 1) بوت Freqtrade شغال كخدمة systemd، والأرباح من الـ REST API بتاعه
+  - name: Freqtrade BTC
+    currency: USDT
+    status:
+      type: systemd
+      service: freqtrade-btc
+    profit:
+      type: freqtrade_api
+      url: http://127.0.0.1:8080
+      username: freqtrader
+      password: SuperSecret
+
+  # 2) بوت Freqtrade في Docker، والأرباح من قاعدة البيانات مباشرة
+  - name: Freqtrade ETH
+    currency: USDT
+    status:
+      type: docker
+      container: freqtrade-eth
+    profit:
+      type: freqtrade_db
+      path: /home/ubuntu/ft-eth/user_data/tradesv3.sqlite
+
+  # 3) بوت Python خاص بيك شغال بـ pm2 وبيكتب صفقاته في ملف CSV
+  - name: My Grid Bot
+    currency: USDT
+    status:
+      type: pm2
+      name: grid-bot
+    profit:
+      type: csv
+      path: /home/ubuntu/grid-bot/trades.csv
+      time_column: closed_at     # اسم عمود وقت قفل الصفقة
+      profit_column: pnl         # اسم عمود الربح/الخسارة
+
+  # 4) بوت شغال كعملية عادية (python bot.py) وبيكتب صفقاته في JSON
+  - name: Scalper
+    currency: USDT
+    status:
+      type: process
+      match: "scalper/bot.py"    # أي جزء من أمر التشغيل
+    profit:
+      type: json
+      path: /home/ubuntu/scalper/trades.json
+      time_key: time
+      profit_key: profit
